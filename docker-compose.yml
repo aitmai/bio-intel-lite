@@ -1,0 +1,125 @@
+
+
+services:
+  postgres-primary:
+    image: bitnamilegacy/postgresql:16.6.0-debian-12-r2
+    container_name: bio-postgres-primary
+    environment:
+      POSTGRESQL_REPLICATION_MODE: master
+      POSTGRESQL_REPLICATION_USER: ${REPLICATION_USER}
+      POSTGRESQL_REPLICATION_PASSWORD: ${REPLICATION_PASSWORD}
+      POSTGRESQL_USERNAME: ${POSTGRES_USER}
+      POSTGRESQL_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRESQL_DATABASE: ${POSTGRES_DB}
+    volumes:
+      - primary-data:/bitnami/postgresql
+      - ./init/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    ports:
+      - "5433:5432"   # host access for manual psql/debugging only
+
+  postgres-replica:
+    image: bitnamilegacy/postgresql:16.6.0-debian-12-r2
+    container_name: bio-postgres-replica
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+    environment:
+      POSTGRESQL_REPLICATION_MODE: slave
+      POSTGRESQL_REPLICATION_USER: ${REPLICATION_USER}
+      POSTGRESQL_REPLICATION_PASSWORD: ${REPLICATION_PASSWORD}
+      POSTGRESQL_MASTER_HOST: postgres-primary
+      POSTGRESQL_MASTER_PORT_NUMBER: 5432
+      POSTGRESQL_USERNAME: ${POSTGRES_USER}
+      POSTGRESQL_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRESQL_DATABASE: ${POSTGRES_DB}
+    volumes:
+      - replica-data:/bitnami/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    ports:
+      - "5434:5432"   # host access for manual psql/debugging only
+
+  redis:
+    image: redis:7-alpine
+    container_name: bio-redis
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api1:
+    build: ./api
+    container_name: bio-api1
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+      postgres-replica:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      POSTGRES_PRIMARY_HOST: postgres-primary
+      POSTGRES_REPLICA_HOST: postgres-replica
+      REDIS_HOST: redis
+      INSTANCE_NAME: api1
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.bioapi.rule=PathPrefix(`/`)"
+      - "traefik.http.services.bioapi.loadbalancer.server.port=8000"
+
+  api2:
+    build: ./api
+    container_name: bio-api2
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+      postgres-replica:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      POSTGRES_PRIMARY_HOST: postgres-primary
+      POSTGRES_REPLICA_HOST: postgres-replica
+      REDIS_HOST: redis
+      INSTANCE_NAME: api2
+    labels:
+      - "traefik.enable=true"
+      # FIX: Force Traefik to bind localhost explicitly to this service
+      - "traefik.http.routers.bioapi.rule=Host(`localhost`) && PathPrefix(`/`)"
+      - "traefik.http.routers.bioapi.rule=PathPrefix(`/`)"
+      - "traefik.http.services.bioapi.loadbalancer.server.port=8000"
+
+  traefik:
+    image: traefik:v3.6.1
+    environment:
+      - DOCKER_API_VERSION=1.44 # Forces Traefik to negotiate with modern Docker Engines
+    container_name: bio-traefik
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+      - "--api.dashboard=true"
+      - "--api.insecure=true"
+    ports:
+      - "80:80"       # the load-balanced API — hit everything through this port
+      - "8080:8080"   # Traefik dashboard, http://localhost:8080
+    volumes:
+      - //var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      - api1
+      - api2
+
+volumes:
+  primary-data:
+  replica-data:
