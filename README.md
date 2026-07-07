@@ -15,6 +15,9 @@ A small API that mirrors how a company like Maven Bio actually runs at the infra
 # docker compose down
 # docker builder prune -f
 # docker compose up -d --build --pull always
+# restart docker
+# docker compose up -d
+
 
 
 ## Setup
@@ -106,6 +109,19 @@ for i in 1 2 3 4; do curl -s http://localhost/health; echo; done
 | `/search` always shows `"source": "replica"`, never `"cache"` | Redis container isn't reachable from the API containers | `docker compose logs redis`; `docker exec -it bio-redis redis-cli ping` should return `PONG` |
 | pytest fails on `test_create_document_then_find_it_via_search` with empty results | Replication lag — the write hasn't reached the replica yet | Rerun the test; if it fails consistently, check `docker compose logs postgres-replica` for replication errors |
 | Any container stuck restarting | Check its actual error, don't guess | `docker compose logs <service-name>` — read the last ~30 lines before doing anything else |
+| `docker compose up` fails with `failed to resolve reference "docker.io/bitnami/postgresql:16": not found` | Bitnami retired free version-pinned tags (e.g. `bitnami/postgresql:16`) from Docker Hub; simple version tags now require a paid Bitnami Secure Images subscription | Point both `postgres-primary` and `postgres-replica` at the same frozen free tag instead, e.g. `bitnamilegacy/postgresql:16.6.0-debian-12-r2`. Note: `bitnamilegacy` gets no further security patches and tags have occasionally been pruned without notice — fine for local dev, not for production |
+| `curl http://localhost/...` returns plain-text `404 page not found` (not your app's JSON 404) even though `docker compose ps` shows everything `Up`/`(healthy)` | Traefik's own default 404 — it has no router registered for `bioapi` at all, usually because it lost its connection to the Docker daemon (`docker compose logs traefik` shows `Error response from daemon:` with a blank error, a known Docker Desktop/WSL2 stale-socket issue, often after a Docker Desktop restart) | `docker compose up -d --force-recreate traefik` to force it to re-establish the socket connection. If that doesn't clear it, a full `docker compose down && docker compose up -d` (not just `restart`, which reuses the same stale mount). Confirm it's fixed with `curl http://localhost:8080/api/http/routers` — you should see `bioapi@docker` in the list alongside the internal Traefik routers. See the Windows/Git Bash note just below the table if this keeps recurring |
+
+**Windows/Git Bash note:** if the Traefik socket issue above keeps recurring, pin the Traefik version and use a double-slash socket path so MINGW64 doesn't mangle it into a Windows-style path:
+
+```yaml
+services:
+  traefik:
+    # Explicitly use a version where API auto-negotiation is patched
+    image: traefik:v3.6.1
+    volumes:
+      - //var/run/docker.sock:/var/run/docker.sock:ro
+```
 
 ## Deliverable
 
