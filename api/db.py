@@ -38,8 +38,8 @@ def insert_document(drug_name: str, trial_phase: str, company: str, indication: 
         conn.close()
 
 
-def search_documents(query: str) -> list[dict]:
-    """Reads always go to the replica."""
+def search_documents(query: str, trial_phase: str | None = None) -> list[dict]:
+    """Reads always go to the replica; trial_phase is an optional exact match."""
     conn = _connect(REPLICA_HOST)
     try:
         with conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
@@ -47,12 +47,18 @@ def search_documents(query: str) -> list[dict]:
                 """
                 SELECT id, drug_name, trial_phase, company, indication, created_at
                 FROM biodocs
-                WHERE drug_name ILIKE %(q)s
-                   OR company ILIKE %(q)s
-                   OR indication ILIKE %(q)s
+                WHERE (
+                    drug_name ILIKE %(q)s
+                    OR company ILIKE %(q)s
+                    OR indication ILIKE %(q)s
+                )
+                  AND (
+                    %(trial_phase)s IS NULL
+                    OR LOWER(BTRIM(trial_phase)) = LOWER(BTRIM(%(trial_phase)s))
+                  )
                 ORDER BY id
                 """,
-                {"q": f"%{query}%"},
+                {"q": f"%{query}%", "trial_phase": trial_phase},
             )
             rows = cur.fetchall()
             return [dict(r) for r in rows]
