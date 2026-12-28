@@ -49,13 +49,20 @@ def create_document(doc: DocumentIn, user: str = Depends(auth.require_auth)):
 
 
 @app.get("/search")
-def search(q: str, user: str = Depends(auth.require_auth)):
+def search(
+    q: str,
+    trial_phase: str | None = None,
+    user: str = Depends(auth.require_auth),
+):
     start = time.perf_counter()
 
-    cached_results = cache.get_cached(q)
+    cached_results = cache.get_cached(q, trial_phase)
     if cached_results is not None:
         took_ms = round((time.perf_counter() - start) * 1000, 2)
-        logger.info("[%s] user=%s query=%r CACHE HIT (took %sms)", INSTANCE_NAME, user, q, took_ms)
+        logger.info(
+            "[%s] user=%s query=%r trial_phase=%r CACHE HIT (took %sms)",
+            INSTANCE_NAME, user, q, trial_phase, took_ms,
+        )
         return {
             "served_by_instance": INSTANCE_NAME,
             "source": "cache",
@@ -63,12 +70,13 @@ def search(q: str, user: str = Depends(auth.require_auth)):
             "results": cached_results,
         }
 
-    results = db.search_documents(q)
-    cache.set_cached(q, results)
+    results = db.search_documents(q, trial_phase)
+    cache.set_cached(q, results, trial_phase)
     took_ms = round((time.perf_counter() - start) * 1000, 2)
     logger.info(
-        "[%s] user=%s query=%r CACHE MISS - served by REPLICA (host=%s) (took %sms)",
-        INSTANCE_NAME, user, q, os.environ["POSTGRES_REPLICA_HOST"], took_ms,
+        "[%s] user=%s query=%r trial_phase=%r CACHE MISS - served by REPLICA "
+        "(host=%s) (took %sms)",
+        INSTANCE_NAME, user, q, trial_phase, os.environ["POSTGRES_REPLICA_HOST"], took_ms,
     )
     return {
         "served_by_instance": INSTANCE_NAME,

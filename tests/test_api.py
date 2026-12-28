@@ -3,7 +3,7 @@ Integration tests — run these AFTER `docker compose up -d` and once all
 containers report healthy (see MANUAL_RUN.md). These hit the real stack
 through Traefik on http://localhost, not mocks.
 
-Run with:  pytest -v
+Run with: pytest -v
 """
 import requests
 
@@ -71,13 +71,10 @@ def test_search_first_call_served_by_replica_second_call_served_by_cache():
     token = get_token()
     headers = {"Authorization": f"Bearer {token}"}
 
-    # First call: cache is empty (or already warm from a previous test run —
-    # either way it must succeed and return real results for a seeded term)
     r1 = requests.get(f"{BASE_URL}/search", params={"q": "lung"}, headers=headers, timeout=10)
     assert r1.status_code == 200
     assert len(r1.json()["results"]) >= 1
 
-    # Second call: must be a cache hit
     r2 = requests.get(f"{BASE_URL}/search", params={"q": "lung"}, headers=headers, timeout=10)
     assert r2.status_code == 200
     assert r2.json()["source"] == "cache"
@@ -115,8 +112,6 @@ def test_create_document_then_find_it_via_search():
     assert r.status_code == 200
     assert "id" in r.json()
 
-    # Search for it — this term won't be cached yet, so it must come from
-    # the replica, proving replication actually caught up.
     r2 = requests.get(
         f"{BASE_URL}/search",
         params={"q": "Zorvatide"},
@@ -126,3 +121,20 @@ def test_create_document_then_find_it_via_search():
     assert r2.status_code == 200
     assert r2.json()["source"] == "replica"
     assert len(r2.json()["results"]) == 1
+
+
+def test_search_can_filter_by_trial_phase():
+    token = get_token()
+    headers = {"Authorization": f"Bearer {token}"}
+
+    r = requests.get(
+        f"{BASE_URL}/search",
+        params={"q": "lung", "trial_phase": "Phase 2"},
+        headers=headers,
+        timeout=10,
+    )
+    assert r.status_code == 200
+    results = r.json()["results"]
+    assert len(results) == 1
+    assert results[0]["drug_name"] == "Xelbicor"
+    assert results[0]["trial_phase"] == "Phase 2"
